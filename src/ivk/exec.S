@@ -60,6 +60,7 @@ ivk_exec_gen_sr:
 
 ivk_exec:
     stc     sr, r2
+    clrmac
     ivk_resp_set_sr_before(r10, r2)
     ivk_req_get_rn_data(r11, r0)
     ivk_req_get_rm_data(r11, r1)

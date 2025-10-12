@@ -4,6 +4,7 @@
 #include <gint/keyboard.h>
 #include <gint/exc.h>
 #include <gint/gint.h>
+#include <gint/cpu.h>
 
 #include "ivk/menu.h"
 #include "ivk/utils.h"
@@ -36,13 +37,13 @@ struct _disco_opcode {
     //   4xy8 libre (y = 3..15)
     //   4xy9 libre (y = 3..9, 11, 12, 13, 15)
     //   4xyb libre (y = 3..15)
-    {"1000.xxxx.yyyy.0000", 0xffff, 0x1fff, -1, -1, 0, 0},
-    {"1000.xxxx.yyyy.0001", 0xffff, 0x1fff, -1, -1, 0, 0},
-    {"1000.xxxx.yyyy.0100", 0xffff, 0x0fff, -1, -1, 0, 0},
-    {"1000.xxxx.yyyy.0101", 0xffff, 0x1fff, -1, -1, 0, 0},
-    {"1000.xxxx.yyyy.1000", 0xffff, 0x1fff, -1, -1, 0, 0},
-    {"1000.xxxx.yyyy.1001", 0xffff, 0x1fdd, -1, -1, 0, 0},
-    {"1000.xxxx.yyyy.1011", 0xffff, 0x1fff, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.0000", 0xffff, 0x1fff, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.0001", 0xffff, 0x1fff, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.0100", 0xffff, 0x0fff, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.0101", 0xffff, 0x1fff, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.1000", 0xffff, 0x1fff, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.1001", 0xffff, 0x1fdd, -1, -1, 0, 0},
+    {"0100.xxxx.yyyy.1011", 0xffff, 0x1fff, -1, -1, 0, 0},
     // 3xxx
     //  3xx1 libre
     //  3xx9 libre
@@ -63,6 +64,10 @@ struct _disco_opcode {
     {"0000.xxxx.yyyy.0011", 0xffff, 0x5c01, -1, -1, 0, 0},
     {"0000.0000.yyyy.1000", 0xffff, 0x0337, -1, -1, 0, 0},
     {"0000.xxxx.yyyy.1000", 0x7fff, 0xffff, -1, -1, 0, 0},
+    {"0000.0000.xxxx.1001", 0x1fff, 0xffff, -1, -1, 0, 0},
+    {"0000.xxxx.yyyy.1001", 0x7fff, 0xdfff, -1, -1, 0, 0},
+    {"0000.0000.xxxx.1011", 0x1fdf, 0xdfff, -1, -1, 0, 0},
+    {"0000.xxxx.yyyy.1011", 0x7fff, 0xffff, -1, -1, 0, 0},
 
     // end
     {NULL, 0xffff, 0xffff, -1, -1, 0, 0},
@@ -74,6 +79,8 @@ struct _disco_opcode {
 
 static volatile bool illegal;
 static volatile void *area;
+static volatile u32 old_sr;
+static volatile u32 new_sr;
 
 int _menu_disco_exec_handler(u32 code)
 {
@@ -89,8 +96,10 @@ int menu_disco_exec_opcode(u16 opcode)
 {
     gint_exc_catch(_menu_disco_exec_handler);
     illegal = false;
-    extern void __ivk_exec_opcode(volatile void**,u16);
-    __ivk_exec_opcode(&area, opcode);
+    old_sr = cpu_getSR().lword;
+    new_sr = 0;
+    extern u32 __ivk_exec_opcode(volatile void**,u16);
+    new_sr = __ivk_exec_opcode(&area, opcode);
     gint_exc_catch(NULL);
     return illegal;
 }
@@ -126,6 +135,7 @@ void menu_disco_exec_core(
         dprint(0, 30, C_BLACK, "invalid: %d", info->invalid);
         dprint(0, 40, C_BLACK, "valid: %d", info->valid);
         dprint(0, 50, C_BLACK, "skipped: %d", info->skipped);
+        dprint(0, 60, C_BLACK, "sr: %p %p", old_sr, new_sr);
         dupdate();
         if (wait) {
             if(getkey().key == KEY_EXE) {

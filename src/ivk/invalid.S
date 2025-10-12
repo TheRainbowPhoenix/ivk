@@ -64,9 +64,11 @@ ivk_gen_code:
     ivk_push_inst(r4, iiii, 0b0000, 0b0000, 0b0000, 0b1011) ! rts
     ivk_push_inst(r4, iiii, 0b0000, 0b0000, 0b0000, 0b1001) ! nop
 
+
 ivk_exec_code:
     jsr     @r5
     nop
+    stc     sr, r0
 
 ivk_exit:
     mov.l   @r15+, r9

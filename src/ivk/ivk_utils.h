@@ -247,6 +247,7 @@
 /* push an instruction to the invoka area */
 #define ivk_push_rawi(area, inst) \
     mov.w   inst, @area         ;\
+    icbi    @area               ;\
     add     __h(hash)2, area
 
 #endif /* IVK_UTILS_H */
