@@ -1,0 +1,109 @@
+name: IVK headless HH3 / ExQlem
+on:
+  push:
+    branches: [test/ivk-hh3-exqlem]
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/therainbowphoenix/gint-docker@sha256:9f358bfc47ee95cfd8ee973aabdd641d995ca4bdd1324c92dc1bd87c78d8661e
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install pinned ClassPad gint
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git clone https://github.com/TheRainbowPhoenix/gint-exword.git /tmp/gint-native
+          git -C /tmp/gint-native checkout b5dcf320f03890dbe4ed4b6b1e0872c36d167f7f
+          (cd /tmp/gint-native && fxsdk build-cp && fxsdk build-cp install)
+      - name: Build true HH3 with original IVK trampoline engine
+        shell: bash
+        run: |
+          set -euxo pipefail
+          (cd probe && fxsdk build-cp)
+          test -s probe/IVKProbe.hh3
+          mkdir -p dist
+          cp probe/IVKProbe.hh3 dist/
+          sh-elf-readelf -h -l probe/IVKProbe.hh3 | tee dist/elf.txt
+          sh-elf-nm -n probe/build-cp/ivkprobe > dist/symbols.txt
+          sha256sum probe/IVKProbe.hh3 > dist/SHA256SUMS
+          git rev-parse HEAD > dist/SOURCE_COMMIT
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ivk-native-hh3
+          path: dist/
+          if-no-files-found: warn
+
+  exqlem:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: TheRainbowPhoenix/pythonextra-nativetest
+          ref: feat/hh3-high-load-debug-abi
+          path: nativetest
+      - uses: actions/download-artifact@v4
+        with:
+          name: ivk-native-hh3
+          path: artifacts/ivk
+      - name: Build synthetic firmware with HollyHock 3 cross toolchain
+        shell: bash
+        run: |
+          set -euxo pipefail
+          image=ghcr.io/classpaddev/hollyhock-3:v2.2.2
+          docker pull "$image"
+          mkdir -p evidence
+          docker image inspect "$image" --format '{{json .RepoDigests}}' > evidence/firmware-toolchain.txt
+          docker run --rm --entrypoint /bin/bash -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "$image" -c '
+            set -eu
+            sh4a_nofpueb-elf-gcc --version
+            make -C nativetest CROSS=sh4a_nofpueb-elf- CFLAGS="-fno-leading-underscore -mb -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -Wall -Wextra" all
+          '
+      - name: Resolve ExQlem runtime image
+        shell: bash
+        env:
+          EXQLEM_IMAGE: ghcr.io/therainbowphoenix/exqlem:latest
+        run: |
+          set -euxo pipefail
+          docker pull "$EXQLEM_IMAGE"
+          image=$(docker image inspect --format '{{.Id}}' "$EXQLEM_IMAGE")
+          docker image inspect --format '{{index .RepoDigests 0}}' "$image" | tee evidence/exqlem-image.txt
+          echo "EXQLEM_RUNTIME_IMAGE=$image" >> "$GITHUB_ENV"
+          docker run --rm --pull never "$image" qemu-system-sh4eb --version
+      - name: Execute SH4 opcodes inside ExQlem container
+        shell: bash
+        run: |
+          set -euxo pipefail
+          docker run --rm --pull never --entrypoint python3 -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "$EXQLEM_RUNTIME_IMAGE" \
+            nativetest/tools/pack.py --firmware nativetest/build/firmware.elf \
+            --hh3 artifacts/ivk/IVKProbe.hh3 --out evidence/ivk-combined.elf
+          docker run --rm --pull never --entrypoint /bin/sh -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "$EXQLEM_RUNTIME_IMAGE" -c '
+            set -eu
+            python3 nativetest/tools/app_run.py \
+              --qemu "$(command -v qemu-system-sh4eb)" \
+              --kernel evidence/ivk-combined.elf \
+              --out evidence/run --startup 2 --action wait:2 \
+              --expect-log "IVK: BEGIN engine=upstream-ivk" \
+              --expect-log "IVK: PASS 7/7" --expect-return 0
+            python3 probe/check_serial.py evidence/run/serial.log
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ivk-exqlem-evidence
+          path: |
+            evidence/
+            artifacts/ivk/elf.txt
+            artifacts/ivk/symbols.txt
+          if-no-files-found: warn
