@@ -68,7 +68,7 @@ jobs:
           docker run --rm --entrypoint /bin/bash -u "$(id -u):$(id -g)" -v "$PWD:/src" -w /src "$image" -c '
             set -eu
             sh4a_nofpueb-elf-gcc --version
-            make -C nativetest CROSS=sh4a_nofpueb-elf- all
+            make -C nativetest CROSS=sh4a_nofpueb-elf- CFLAGS="-mb -O2 -ffreestanding -fno-builtin -fno-pic -fno-pie -fno-stack-protector -Wall -Wextra" all
           '
       - name: Resolve ExQlem runtime image
         shell: bash
